@@ -50,8 +50,8 @@ Nobody can sign up as an admin.
 You need Python 3.11 or newer. No database setup is needed: it uses a local SQLite file with sample cars.
 
 ```bash
-git clone https://github.com/Chandanakotha/carhive.git
-cd carhive/backend
+git clone https://github.com/Chandanakotha/Carhive.git
+cd Carhive/backend
 python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements-dev.txt
@@ -91,3 +91,7 @@ docs/deployment.md
 - Car photos are linked, not uploaded.
 
 Car photos are from [Unsplash](https://unsplash.com).
+
+## Author
+
+**Chandana Kotha** | [Portfolio](https://chandanakotha.vercel.app)
