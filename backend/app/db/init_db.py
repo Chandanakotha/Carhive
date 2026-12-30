@@ -1,62 +1,58 @@
-import asyncio
-from app.db.session import engine, Base, SessionLocal
-from app.models.models import User, Car, UserRole
+"""Creates the tables, and adds sample data when the database has no cars yet."""
+
+from sqlalchemy import select
+
 from app.core.security import get_password_hash
+from app.db.session import Base, SessionLocal, engine
+from app.models.models import Car, User, UserRole
 
-async def init_db():
+DEMO_PASSWORD = "demo1234"
+DEMO_USERS = [
+    ("owner@carhive.demo", "Demo Owner", UserRole.DEALER),
+    ("renter@carhive.demo", "Demo Renter", UserRole.CLIENT),
+]
+
+# make, model, year, type, seats, price per day, city, photo, features
+DEMO_CARS = [
+    ("Volkswagen", "Polo", 2019, "Hatchback", 5, 1800, "Hyderabad", "polo", "Manual, Petrol, Bluetooth"),
+    ("Honda", "CR-V", 2018, "SUV", 5, 3500, "Bangalore", "crv", "Automatic, Petrol, Reverse camera"),
+    ("Toyota", "Camry", 2020, "Sedan", 5, 4200, "Delhi", "camry", "Automatic, Hybrid, Cruise control"),
+    ("Tesla", "Model 3", 2021, "Electric", 5, 6500, "Mumbai", "model3", "Automatic, Electric, Glass roof"),
+    ("Fiat", "500", 2017, "Hatchback", 4, 1500, "Pune", "fiat500", "Manual, Petrol, Easy to park"),
+    ("Ford", "Expedition", 2019, "SUV", 8, 5800, "Hyderabad", "expedition", "Automatic, Petrol, Three rows"),
+    ("BMW", "M5", 2020, "Luxury", 5, 12000, "Mumbai", "m5", "Automatic, Petrol, Leather seats"),
+    ("Ford", "Mustang", 2018, "Luxury", 4, 9500, "Chennai", "mustang", "Automatic, Petrol, Sport mode"),
+]
+
+
+async def create_tables() -> None:
     async with engine.begin() as conn:
-        # Drop all tables and recreate to ensure schema consistency
-        # WARNING: This deletes all data. Ideal for development/resetting.
-        print("Dropping existing tables...")
-        await conn.run_sync(Base.metadata.drop_all)
-        print("Creating fresh tables...")
         await conn.run_sync(Base.metadata.create_all)
-    
-    # Seed data
+
+
+async def seed_demo_data() -> None:
     async with SessionLocal() as db:
-        # 1. Create default admin and dealer if not exists
-        from sqlalchemy import select
-        
-        # Admin
-        result = await db.execute(select(User).where(User.email == "admin@turo.com"))
-        if not result.scalars().first():
-            admin_user = User(
-                email="admin@turo.com",
-                hashed_password=get_password_hash("admin123"),
-                full_name="System Admin",
-                role=UserRole.ADMIN
-            )
-            db.add(admin_user)
-            print("Admin user created (admin@turo.com / admin123)")
+        if await db.scalar(select(Car.id).limit(1)):
+            return
 
-        # Dealer
-        dealer_result = await db.execute(select(User).where(User.email == "dealer@turo.com"))
-        dealer = dealer_result.scalars().first()
-        if not dealer:
-            dealer = User(
-                email="dealer@turo.com",
-                hashed_password=get_password_hash("dealer123"),
-                full_name="Premium Dealer",
-                role=UserRole.DEALER
-            )
-            db.add(dealer)
-            await db.flush() # Get the ID
-            print("Dealer user created (dealer@turo.com / dealer123)")
+        owner = None
+        for email, name, role in DEMO_USERS:
+            user = await db.scalar(select(User).where(User.email == email))
+            if user is None:
+                user = User(
+                    email=email, full_name=name, role=role,
+                    hashed_password=get_password_hash(DEMO_PASSWORD),
+                )
+                db.add(user)
+            owner = owner or user
+        await db.flush()
 
-        # 2. Create sample cars
-        car_result = await db.execute(select(Car))
-        if not car_result.scalars().first():
-            sample_cars = [
-                Car(make="Maruti Suzuki", model="Swift", year=2023, location="Mumbai", price_per_day=2500, description="Compact and efficient for city drives.", owner_id=dealer.id),
-                Car(make="Mahindra", model="XUV700", year=2022, location="Delhi", price_per_day=5500, description="Premium SUV with advanced features.", owner_id=dealer.id),
-                Car(make="Tata", model="Nexon EV", year=2023, location="Bangalore", price_per_day=4000, description="Clean electric driving in the city.", owner_id=dealer.id)
-            ]
-            db.add_all(sample_cars)
-            print("Sample cars added (Owned by Dealer).")
-        
+        db.add_all(
+            Car(
+                make=make, model=model, year=year, name=f"{make} {model}", car_type=car_type,
+                seaters=seats, price_per_day=price, location=city, photo=f"images/{photo}.jpg",
+                features=features, owner_id=owner.id,
+            )
+            for make, model, year, car_type, seats, price, city, photo, features in DEMO_CARS
+        )
         await db.commit()
-
-    print("Database initialization and seeding complete!")
-
-if __name__ == "__main__":
-    asyncio.run(init_db())

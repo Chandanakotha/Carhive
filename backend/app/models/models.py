@@ -1,7 +1,7 @@
 from sqlalchemy import Column, Integer, String, Float, ForeignKey, DateTime, Enum, Boolean
 from sqlalchemy.orm import relationship
 import enum
-from datetime import datetime
+from datetime import datetime, timezone
 from app.db.session import Base
 
 class UserRole(str, enum.Enum):
@@ -66,7 +66,7 @@ class Booking(Base):
     end_date = Column(DateTime, nullable=False)
     total_price = Column(Float, nullable=False)
     status = Column(Enum(BookingStatus), default=BookingStatus.PENDING)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
 
     customer = relationship("User", back_populates="bookings")
     car = relationship("Car", back_populates="bookings")

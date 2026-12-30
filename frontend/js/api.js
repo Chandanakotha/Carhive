@@ -1,46 +1,78 @@
-/* API Handling */
+// Every request goes through here. When the server cannot be reached, the visitor gets
+// demo mode: the same screens, with sample data kept in their own browser.
+import { API_URL, WAIT_MS } from './config.js';
+import { demoRequest } from './demo.js';
 
-// Global cache for cars - ONLY used for current page session, NOT persisted
-let globalAllCars = [];
+const TOKEN = 'carhive_token';
+const MODE = 'carhive_mode';
 
-// Fetch from Backend API
-// WHY: Backend is the single source of truth. We NEVER cache to localStorage
-// because that creates stale data when other users or pages modify the database.
-async function fetchCarsFromApi() {
-    try {
-        const response = await fetch('https://carhive.onrender.com/api/v1/cars');
-        if (response.ok) {
-            const apiCars = await response.json();
-            // Map backend fields to frontend format - PRESERVE BACKEND ID
-            globalAllCars = apiCars.map(car => ({
-                id: car.id, // CRITICAL: Backend database ID for DELETE/PUT operations
-                name: car.name,
-                place: car.location,
-                contact: car.contact,
-                type: car.car_type || 'Sedan',
-                seaters: String(car.seaters || '4'),
-                price: car.price_per_day,
-                priceType: car.price_type || 'day',
-                features: car.features,
-                photo: car.photo || 'images/default-car.png',
-                host: car.host || (car.owner && car.owner.full_name) || 'Car Owner',
-                available: car.availability_status
-            }));
+export const isLoggedIn = () => Boolean(localStorage.getItem(TOKEN));
+export const isDemo = () => sessionStorage.getItem(MODE) === 'demo';
 
-            // WHY: We do NOT save to localStorage anymore. 
-            // Every page load fetches fresh data from the backend.
-            // This ensures deletions and edits are immediately visible everywhere.
-
-            return globalAllCars;
-        }
-    } catch (e) {
-        console.warn("Backend API unreachable:", e);
-        return [];
-    }
-
-    return [];
+export function logout() {
+    localStorage.removeItem(TOKEN);
 }
 
+let mode;
+function findMode() {
+    mode ??= (async () => {
+        const saved = sessionStorage.getItem(MODE);
+        if (saved) return saved;
+        let found = 'demo';
+        try {
+            const res = await fetch(`${API_URL}/cars/?limit=1`, { signal: AbortSignal.timeout(WAIT_MS) });
+            if (res.ok) found = 'live';
+        } catch { /* no answer: stay in demo mode */ }
+        // A login from one mode means nothing in the other.
+        const wasDemo = localStorage.getItem(TOKEN)?.startsWith('demo:');
+        if (Boolean(wasDemo) !== (found === 'demo')) logout();
+        sessionStorage.setItem(MODE, found);
+        return found;
+    })();
+    return mode;
+}
 
+async function liveRequest(method, path, body, token) {
+    const form = body instanceof URLSearchParams;
+    let res;
+    try {
+        res = await fetch(API_URL + path, {
+            method,
+            headers: {
+                ...(body && !form && { 'Content-Type': 'application/json' }),
+                ...(token && { Authorization: `Bearer ${token}` })
+            },
+            body: form ? body : body && JSON.stringify(body)
+        });
+    } catch {
+        sessionStorage.removeItem(MODE);
+        throw new Error('The server is not answering. Please refresh the page and try again.');
+    }
+    const data = res.status === 204 ? null : await res.json().catch(() => null);
+    if (res.ok) return data;
 
+    const detail = data?.detail;
+    const message = Array.isArray(detail) ? detail[0].msg.replace('Value error, ', '') : detail;
+    throw Object.assign(new Error(message || 'Something went wrong. Please try again.'), { status: res.status });
+}
 
+export async function request(method, path, body) {
+    const token = localStorage.getItem(TOKEN);
+    const send = (await findMode()) === 'demo' ? demoRequest : liveRequest;
+    try {
+        return await send(method, path, body, token);
+    } catch (error) {
+        if (error.status === 401 && token) {
+            logout();
+            location.href = 'login.html';
+        }
+        throw error;
+    }
+}
+
+export async function login(email, password) {
+    const data = await request('POST', '/auth/login', new URLSearchParams({ username: email, password }));
+    localStorage.setItem(TOKEN, data.access_token);
+}
+
+export const ready = findMode;

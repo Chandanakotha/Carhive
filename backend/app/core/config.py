@@ -1,45 +1,47 @@
 import json
-from typing import List, Union
-from pydantic import AnyHttpUrl, validator
+import secrets
+
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+
 class Settings(BaseSettings):
-    PROJECT_NAME: str = "Turo Clone API"
+    PROJECT_NAME: str = "CarHive API"
     API_V1_STR: str = "/api/v1"
-    SECRET_KEY: str = "super-secret-key-for-development"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 7  # 7 days
+    SECRET_KEY: str = Field(default="", validate_default=True)
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24
 
-    # Database
-    POSTGRES_SERVER: str = "localhost"
-    POSTGRES_USER: str = "postgres"
-    POSTGRES_PASSWORD: str = "password"
-    POSTGRES_DB: str = "turo_db"
-    SQLALCHEMY_DATABASE_URI: str | None = None
+    SQLALCHEMY_DATABASE_URI: str = Field(default="", validate_default=True)
+    DB_SSL: bool = True
+    SEED_DEMO_DATA: bool = True
 
-    @validator("SQLALCHEMY_DATABASE_URI", pre=True)
-    def assemble_db_connection(cls, v: str | None, values: dict) -> str:
-        if isinstance(v, str):
-            return v
-        return f"postgresql+asyncpg://{values.get('POSTGRES_USER')}:{values.get('POSTGRES_PASSWORD')}@{values.get('POSTGRES_SERVER')}/{values.get('POSTGRES_DB')}"
+    BACKEND_CORS_ORIGINS: str = ""
 
-    # CORS
-    BACKEND_CORS_ORIGINS: List[str] = []
+    model_config = SettingsConfigDict(case_sensitive=True, env_file=".env", extra="ignore")
 
-    @validator("BACKEND_CORS_ORIGINS", pre=True)
-    def assemble_cors_origins(cls, v: Union[str, List[str]]) -> List[str]:
-        if isinstance(v, str) and not v.startswith("["):
-            return [i.strip().rstrip("/") for i in v.split(",")]
-        elif isinstance(v, str) and v.startswith("["):
-            return [i.rstrip("/") for i in json.loads(v)]
-        elif isinstance(v, list):
-            return [str(i).rstrip("/") for i in v]
-        return v
+    @field_validator("SECRET_KEY")
+    @classmethod
+    def default_secret_key(cls, value: str) -> str:
+        # A random key is safer than a known default: tokens cannot be forged.
+        return value or secrets.token_urlsafe(48)
 
-    # Stripe
-    STRIPE_API_KEY: str = "sk_test_placeholder"
-    
-    model_config = SettingsConfigDict(case_sensitive=True, env_file=".env")
+    @field_validator("SQLALCHEMY_DATABASE_URI")
+    @classmethod
+    def async_driver(cls, value: str) -> str:
+        if not value:
+            return "sqlite+aiosqlite:///./carhive.db"
+        # Hosting services give "postgres://..." links; SQLAlchemy needs the async driver named.
+        for prefix in ("postgres://", "postgresql://"):
+            if value.startswith(prefix):
+                return "postgresql+asyncpg://" + value[len(prefix):]
+        return value
 
-# We create a single instance to be used everywhere
-# Using a singleton-like pattern here to ensure consistent config
+    @property
+    def cors_origins(self) -> list[str]:
+        """Accepts a comma-separated list or a JSON list."""
+        text = self.BACKEND_CORS_ORIGINS.strip()
+        origins = json.loads(text) if text.startswith("[") else text.split(",")
+        return [origin.strip().rstrip("/") for origin in origins if origin.strip()] or ["*"]
+
+
 settings = Settings()

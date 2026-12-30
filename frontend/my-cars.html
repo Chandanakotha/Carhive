@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>My cars | CarHive</title>
+    <link rel="icon" href="images/favicon.svg">
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&display=swap">
+    <link rel="stylesheet" href="css/style.css">
+</head>
+
+<body>
+    <header><div class="wrap bar"><a class="logo" href="index.html">CarHive</a></div></header>
+    <main>
+        <h1>My cars</h1>
+        <div class="stack" id="cars"><div class="loading"></div></div>
+
+        <form class="card panel" id="add" style="margin-top: 32px">
+            <h2>Add a car</h2>
+            <div class="two">
+                <label>Make <input name="make" required maxlength="50" placeholder="Honda"></label>
+                <label>Model <input name="model" required maxlength="50" placeholder="City"></label>
+                <label>Year <input name="year" type="number" required min="1950" max="2100"></label>
+                <label>Type
+                    <select name="car_type">
+                    <option>Hatchback</option>
+                    <option>Sedan</option>
+                    <option>SUV</option>
+                    <option>Electric</option>
+                    <option>Luxury</option>
+                    </select>
+                </label>
+                <label>Seats <input name="seaters" type="number" required min="1" max="20" value="5"></label>
+                <label>Price a day (₹) <input name="price_per_day" type="number" required min="1" max="1000000"></label>
+                <label>City <input name="location" required maxlength="100"></label>
+                <label>Photo link (optional) <input name="photo" type="url" maxlength="1000" placeholder="https://"></label>
+                <label>Features, with commas <input name="features" maxlength="300" placeholder="Automatic, Petrol"></label>
+            </div>
+            <div><button class="button">Add car</button></div>
+        </form>
+    </main>
+    <footer><div class="wrap">CarHive is a portfolio project by Chandana Kotha. <a href="https://github.com/Chandanakotha/carhive">See the code</a></div></footer>
+    <script type="module" src="js/my-cars.js"></script>
+</body>
+
+</html>

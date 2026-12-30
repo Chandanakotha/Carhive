@@ -1,54 +1,27 @@
-from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.future import select
 
+from app.api.v1.bookings import load_own_booking
+from app.core.dependencies import get_current_user
 from app.db.session import get_db
-from app.models.models import Booking, BookingStatus, User
-from app.core.dependencies import get_current_active_user
+from app.models.models import BookingStatus, User
+from app.schemas.schemas import BookingInDB
+from app.services.payment_service import payment_service
 
 router = APIRouter()
 
-from app.services.stripe_service import stripe_service
 
-router = APIRouter()
-
-# In a real app, this would handle webhooks. 
-# For now, we simulate the "Pay" action using our service layer.
-
-async def send_confirmation_email(email: str, booking_id: int):
-    # Simulated background task
-    print(f"SIMULATION: Sending confirmation email to {email} for booking {booking_id}")
-
-@router.post("/{booking_id}/pay")
-async def process_payment(
+@router.post("/{booking_id}/pay", response_model=BookingInDB)
+async def pay(
     booking_id: int,
-    background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    user: User = Depends(get_current_user),
 ):
-    result = await db.execute(select(Booking).where(Booking.id == booking_id))
-    booking = result.scalars().first()
-    
-    if not booking:
-        raise HTTPException(status_code=404, detail="Booking not found")
-    
-    if booking.customer_id != current_user.id:
-        raise HTTPException(status_code=403, detail="Not authorized")
-    
+    booking = await load_own_booking(db, booking_id, user)
     if booking.status != BookingStatus.PENDING:
-        raise HTTPException(status_code=400, detail="Booking is not in a pending state")
-
-    # Use our service layer for the "Stripe" call
-    payment_intent = await stripe_service.create_payment_intent(booking.total_price)
-    capture = await stripe_service.capture_payment(payment_intent["id"])
-
-    if capture["status"] == "succeeded":
-        booking.status = BookingStatus.CONFIRMED
-        await db.commit()
-        
-        # Add a background task for "email"
-        background_tasks.add_task(send_confirmation_email, current_user.email, booking.id)
-        
-        return {"status": "Payment successful", "booking_id": booking.id, "transaction_id": capture["id"]}
-    
-    raise HTTPException(status_code=400, detail="Payment failed at processor")
+        raise HTTPException(status_code=400, detail="This booking is not waiting for payment")
+    if not await payment_service.charge(booking.total_price):
+        raise HTTPException(status_code=402, detail="The payment failed")
+    booking.status = BookingStatus.CONFIRMED
+    await db.commit()
+    return booking

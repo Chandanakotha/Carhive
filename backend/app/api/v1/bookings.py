@@ -1,110 +1,109 @@
-from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.future import select
-from sqlalchemy import and_, or_
-from typing import List
-from datetime import datetime
+from datetime import date, datetime, time, timedelta, timezone
 
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.core.dependencies import get_current_user
 from app.db.session import get_db
-from app.models.models import Booking, Car, User, BookingStatus, UserRole
+from app.models.models import Booking, BookingStatus, Car, User, UserRole
 from app.schemas.schemas import BookingCreate, BookingInDB
-from app.core.dependencies import get_current_active_user
 
 router = APIRouter()
 
-async def check_car_availability(db: AsyncSession, car_id: int, start_date: datetime, end_date: datetime):
-    # Check for overlapping bookings that are NOT cancelled
-    query = select(Booking).where(
-        and_(
+
+def midnight(day: date) -> datetime:
+    return datetime.combine(day, time.min)
+
+
+async def is_free(db: AsyncSession, car_id: int, start: datetime, end: datetime) -> bool:
+    """Two date ranges overlap when each one starts before the other one ends."""
+    clash = await db.scalar(
+        select(Booking.id).where(
             Booking.car_id == car_id,
             Booking.status != BookingStatus.CANCELLED,
-            or_(
-                and_(Booking.start_date <= start_date, Booking.end_date >= start_date),
-                and_(Booking.start_date <= end_date, Booking.end_date >= end_date),
-                and_(Booking.start_date >= start_date, Booking.end_date <= end_date)
-            )
-        )
+            Booking.start_date <= end,
+            Booking.end_date >= start,
+        ).limit(1)
     )
-    result = await db.execute(query)
-    overlapping = result.scalars().first()
-    return overlapping is None
+    return clash is None
 
-@router.post("/", response_model=BookingInDB)
+
+async def load_own_booking(db: AsyncSession, booking_id: int, user: User) -> Booking:
+    booking = await db.scalar(
+        select(Booking)
+        .where(Booking.id == booking_id)
+        .options(selectinload(Booking.car).selectinload(Car.owner))
+        .with_for_update(of=Booking)
+    )
+    if not booking:
+        raise HTTPException(status_code=404, detail="Booking not found")
+    if booking.customer_id != user.id and user.role != UserRole.ADMIN:
+        raise HTTPException(status_code=403, detail="This is not your booking")
+    return booking
+
+
+@router.post("/", response_model=BookingInDB, status_code=status.HTTP_201_CREATED)
 async def create_booking(
     booking_in: BookingCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    user: User = Depends(get_current_user),
 ):
-    # 1. Check if car exists
-    result = await db.execute(select(Car).where(Car.id == booking_in.car_id))
-    car = result.scalars().first()
+    # A day behind UTC, so "today" is accepted in every time zone.
+    if booking_in.start_date < datetime.now(timezone.utc).date() - timedelta(days=1):
+        raise HTTPException(status_code=400, detail="The start date is in the past")
+
+    # Lock the car row until we commit. If two people book the same car at the same
+    # moment, the second one waits here, then sees the first booking and is refused.
+    # (PostgreSQL only; SQLite, used for local development, ignores the lock.)
+    car = await db.scalar(
+        select(Car)
+        .where(Car.id == booking_in.car_id)
+        .options(selectinload(Car.owner))
+        .with_for_update(of=Car)
+    )
     if not car:
         raise HTTPException(status_code=404, detail="Car not found")
-    
+    if car.owner_id == user.id:
+        raise HTTPException(status_code=400, detail="You cannot book your own car")
     if not car.availability_status:
-        raise HTTPException(status_code=400, detail="Car is currently not available for rent")
+        raise HTTPException(status_code=400, detail="This car is not available right now")
 
-    # 2. Check overlap
-    if not await check_car_availability(db, booking_in.car_id, booking_in.start_date, booking_in.end_date):
-        raise HTTPException(status_code=400, detail="Car is already booked for these dates")
+    start, end = midnight(booking_in.start_date), midnight(booking_in.end_date)
+    if not await is_free(db, car.id, start, end):
+        raise HTTPException(status_code=409, detail="Car is already booked for these dates")
 
-    # 3. Calculate price
-    days = (booking_in.end_date - booking_in.start_date).days
-    if days <= 0:
-        days = 1 # Minimum 1 day
-    total_price = days * car.price_per_day
-
-    # 4. Create booking
-    db_booking = Booking(
-        customer_id=current_user.id,
-        car_id=booking_in.car_id,
-        start_date=booking_in.start_date,
-        end_date=booking_in.end_date,
-        total_price=total_price,
-        status=BookingStatus.PENDING
+    days = (end - start).days + 1  # the first and last day are both paid for
+    booking = Booking(
+        customer_id=user.id, car=car, start_date=start, end_date=end,
+        total_price=days * car.price_per_day, status=BookingStatus.PENDING,
     )
-    db.add(db_booking)
+    db.add(booking)
     await db.commit()
-    await db.refresh(db_booking)
-    return db_booking
+    return booking
 
-@router.get("/my", response_model=List[BookingInDB])
-async def get_my_bookings(
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
-):
-    result = await db.execute(select(Booking).where(Booking.customer_id == current_user.id))
-    return result.scalars().all()
 
-@router.get("/", response_model=List[BookingInDB])
-async def list_all_bookings(
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
-):
-    # Only admins can see all bookings
-    if current_user.role != UserRole.ADMIN:
-        raise HTTPException(status_code=403, detail="Not enough permissions")
-    
-    result = await db.execute(select(Booking))
-    return result.scalars().all()
+@router.get("/my", response_model=list[BookingInDB])
+async def list_my_bookings(db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+    query = (
+        select(Booking)
+        .where(Booking.customer_id == user.id)
+        .options(selectinload(Booking.car).selectinload(Car.owner))
+        .order_by(Booking.id.desc())
+    )
+    return (await db.scalars(query)).all()
+
 
 @router.post("/{booking_id}/cancel", response_model=BookingInDB)
 async def cancel_booking(
     booking_id: int,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    user: User = Depends(get_current_user),
 ):
-    result = await db.execute(select(Booking).where(Booking.id == booking_id))
-    booking = result.scalars().first()
-    
-    if not booking:
-        raise HTTPException(status_code=404, detail="Booking not found")
-    
-    # Only owner or admin can cancel
-    if booking.customer_id != current_user.id and current_user.role != UserRole.ADMIN:
-        raise HTTPException(status_code=403, detail="Not authorized to cancel this booking")
-    
+    booking = await load_own_booking(db, booking_id, user)
+    if booking.status not in (BookingStatus.PENDING, BookingStatus.CONFIRMED):
+        raise HTTPException(status_code=400, detail="This booking cannot be cancelled")
     booking.status = BookingStatus.CANCELLED
     await db.commit()
-    await db.refresh(booking)
     return booking

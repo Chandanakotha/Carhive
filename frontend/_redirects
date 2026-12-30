@@ -1,0 +1,6 @@
+# Old addresses, so shared links keep working.
+/car-details.html  /car.html  301
+/cars.html         /  301
+/book.html         /  301
+/add-car.html      /my-cars.html  301
+/profile.html      /dashboard.html  301

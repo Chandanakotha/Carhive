@@ -1,100 +1,93 @@
-# Carhivee
+# CarHive
 
-### *Find the right car, wherever you are.*
+A full-stack car rental platform. Owners list their cars; customers search, book and manage their trips.
 
-Carhivee is a modern peer-to-peer car rental platform inspired by industry leaders. It connects car owners (Dealers) with travelers (Clients) through a seamless digital experience.
+**[Open the live site](https://carhivee.netlify.app/)** and choose "Continue as a demo renter" or "Continue as a demo car owner". No sign-up needed.
 
----
+![Home page](docs/home.jpg)
 
-##  What Problem Does Carvia Solve?
+## What it does
 
-Carvia simplifies the car rental process by:
-- **Removing the counter**: Rent directly from local owners.
-- **Providing transparency**: View detailed car specs, real photos, and clear pricing.
-- **Empowering owners**: Allowing individuals to list their vehicles and earn income.
+- **Search** by city, type, seats and price
+- **Book** by date, with the total price worked out before you confirm
+- **No double bookings**, even when two people book at the same moment
+- **Owner area** to add cars, change prices, pause a listing or delete it
+- **Demo mode**: when the server is offline, the site says so and runs on sample data in the browser
 
----
+![Car page](docs/car.jpg)
 
-##  Key Features
+## Built with
 
-### For Dealers (Car Owners)
-- **Easy Listing**: Add a car in seconds with photos and details.
-- **Inventory Management**: View, edit, or delete listings from a personal dashboard.
-- **Availability Control**: Toggle car availability instantly.
+| Part | Tools |
+| --- | --- |
+| API | Python, FastAPI, async SQLAlchemy, Pydantic |
+| Database | PostgreSQL (SQLite for local development) |
+| Security | JWT login, bcrypt password hashing, role checks |
+| Website | HTML, CSS and JavaScript modules, with no framework |
+| Quality | Pytest, GitHub Actions, Docker |
 
-###  For Clients (Renters)
-- **Advanced Search**: Filter by location, car type, and seat capacity.
-- **Guest Preview**: Browse top listings even without an account.
-- **Seamless Booking**: Inspect detailed car profiles and book directly.
+## How double bookings are prevented
 
----
+Two date ranges overlap when each one starts before the other one ends. The API checks this before saving a booking.
 
-##  Technology Stack
+A check alone is not enough: two requests can both pass it before either one is saved. So the API first locks the car's row in PostgreSQL (`SELECT ... FOR UPDATE`). The second request waits, then sees the first booking and gets a `409 Conflict`.
 
-### **Frontend** (Client-Side)
-- **HTML5**: semantic structure.
-- **CSS3**: Custom "Dark Ash" design system (no external frameworks).
-- **Vanilla JavaScript**: Dynamic rendering, API communication, and state management.
+A test sends five bookings for the same dates at once and expects exactly one to succeed. See [`bookings.py`](backend/app/api/v1/bookings.py) and [`test_bookings.py`](backend/tests/test_bookings.py).
 
-### **Backend** (Server-Side)
-- **Python (FastAPI)**: High-performance API framework.
-- **SQLAlchemy (Async)**: Modern ORM for database interactions.
-- **Pydantic**: Robust data validation and serialization.
-- **PostgreSQL / SQLite**: Relational database for persistent storage.
+## Who can do what
 
----
+| Action | Visitor | Renter | Owner | Admin |
+| --- | :-: | :-: | :-: | :-: |
+| Search and view cars | ✓ | ✓ | ✓ | ✓ |
+| Book, pay and cancel own bookings | | ✓ | ✓ | ✓ |
+| Add cars, edit own cars | | | ✓ | ✓ |
+| Edit any car | | | | ✓ |
 
-##  High-Level Architecture
+Nobody can sign up as an admin.
 
-Carvia follows a **RESTful Client-Server** architecture:
+## Run it on your computer
 
-1.  **Client**: The browser runs the frontend files (`index.html`, `js/main.js`). It creates a dynamic Single Page Application (SPA) feel.
-2.  **API**: The FastAPI server receives requests (e.g., `GET /cars/`).
-3.  **Database**: The server queries the database and returns structured JSON data.
+You need Python 3.11 or newer. No database setup is needed: it uses a local SQLite file with sample cars.
 
----
+```bash
+git clone https://github.com/Chandanakotha/carhive.git
+cd carhive/backend
+python -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install -r requirements-dev.txt
+uvicorn app.main:app --reload
+```
 
-## How to Run Locally
+In a second terminal, from the `carhive` folder:
 
-### Prerequisites
-- Python 3.10+
-- A modern web browser
+```bash
+python -m http.server 5500 --directory frontend
+```
 
-### Step 1: Start the Backend
-1.  Open your terminal/command prompt.
-2.  Navigate to the `backend` folder.
-3.  Install dependencies: `pip install -r requirements.txt`
-4.  Initialize the database: `python reset_database.py`
-5.  Start the server: `uvicorn app.main:app --reload`
-    *   *Server runs at: `https://carhive.onrender.com/api/v1`*
+Open http://localhost:5500. The API documentation is at http://localhost:8000/docs.
 
-### Step 2: Launch the Frontend
-1.  Navigate to the `frontend` folder.
-2.  Open `index.html` in your browser.
-    *   *Tip: Use "Open with Live Server" in VS Code for the best experience.*
+**With PostgreSQL:** run `docker compose up` instead of the first block.
 
----
+**Tests:** run `pytest` inside `backend`.
 
-## � API Overview
+## Project structure
 
-| Method | Endpoint | Description |
-| :--- | :--- | :--- |
-| `GET` | `/api/v1/cars/` | Retrieve all available cars |
-| `POST` | `/api/v1/cars/` | Create a new car listing |
-| `GET` | `/api/v1/cars/{id}` | Get details of a specific car |
-| `PUT` | `/api/v1/cars/{id}` | Update car details |
-| `DELETE` | `/api/v1/cars/{id}` | Remove a car listing |
+```text
+backend/
+  app/api/v1/     auth, cars, bookings, payments
+  app/core/       settings, passwords and tokens, permission checks
+  app/db/         connection, tables, sample data
+  tests/
+frontend/
+  js/api.js       every request goes through here
+  js/demo.js      the demo mode
+docs/deployment.md
+```
 
----
+## Limits
 
-##  Live Demo
+- Payment is simulated. No card is asked for and no money moves.
+- A booking that is never paid keeps its dates until it is cancelled.
+- Car photos are linked, not uploaded.
 
- **Try the app here:**  
-https://carhivee.netlify.app/
-
----
-
-## ⚠️ Disclaimer
-*Carhivee is a portfolio project model inspired by modern car-rental platforms. It is designed for educational and demonstration purposes.*
-
-
+Car photos are from [Unsplash](https://unsplash.com).
